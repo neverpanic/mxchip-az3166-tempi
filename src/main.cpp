@@ -1,0 +1,256 @@
+// vim: ts=2:sts=2:sw=2:et:tw=120
+#include <Arduino.h>
+
+#include <AZ3166WiFi.h>
+#include <AttachInterrupt.h>
+#include <HTS221Sensor.h>
+#include <LPS22HBSensor.h>
+#include <SystemVariables.h>
+#include <cstdio>
+#include <mico_system.h>
+#include <sys/time.h>
+#include <time.h>
+
+static const long INITIAL_DELAY = 1000;
+static const long MAX_DELAY = 20000;
+
+/**
+ * How long should we display the usage message on startup in s?
+ */
+static const long STARTUP_MESSAGE_TIME = 5;
+/**
+ * How long should the display be enabled on button press in s?
+ */
+static const long SCREEN_ENABLE_TIME = 10;
+
+typedef struct measurement {
+  float temperature;
+  float humidity;
+  float pressure;
+} measurement_t;
+
+static const char *boardID = nullptr;
+static volatile bool requestDisplayEnable = false;
+static mico_utc_time_ms_t displayWelcomeMessageUntil = 0;
+static bool clearedWelcomeMessage = false;
+static bool screenCleared = false;
+static mico_utc_time_ms_t displayEnabledUntil = 0;
+static measurement_t lastMeasurement = {0};
+
+static DevI2C *i2c = nullptr;
+static HTS221Sensor *hts221 = nullptr;
+static LPS22HBSensor *lps22hb = nullptr;
+
+static DigitalOut LedBuiltin(LED_BUILTIN);
+static DigitalOut LedWifi(LED_WIFI);
+static DigitalOut LedAzure(LED_AZURE);
+static DigitalOut LedUser(LED_USER);
+
+namespace {
+
+/**
+ * Absolute value for floats
+ *
+ * @param[in] val The value for which an absolute value is desired
+ * @return The absolute value of the input
+ */
+float fabs(float val) {
+  if (val < 0.0f) {
+    return -1 * val;
+  }
+  return val;
+}
+
+
+/**
+ * Compute the waiting delay until the next measurement from the given previous measurement and the
+ * current measurement.
+ *
+ * @param[inout] delayTime The current delay time to be adjusted
+ * @param[in] last The last measurement results
+ * @param[in] current The current measurement results
+ */
+void adjustDelay(long& delayTime, const measurement_t& last, const measurement_t& current) {
+  measurement_t diff = {
+    .temperature = fabs(last.temperature - current.temperature),
+    .humidity = fabs(last.humidity - current.humidity),
+    .pressure = fabs(last.pressure - current.pressure)
+  };
+
+  if (diff.temperature > 0.5f || diff.humidity > 3.0f || diff.pressure > 0.5f) {
+    // A diff of more than 0.5 °C, 2 %rH, 0.5 hPa in a few seconds, reset to fast querying
+    delayTime = 0;
+  } else if (diff.temperature > 0.25f) {
+    // temperature is changing quickly, reduce wait time
+    delayTime += map(static_cast<long>(diff.temperature * 100), 25, 50, -1000, -3000);
+  } else if (diff.humidity > 1.5f) {
+    // humidity is changing quickly, reduce wait time
+    delayTime += map(static_cast<long>(diff.humidity * 100), 150, 300, -1000, -3000);
+  } else if (diff.pressure > 0.2f) {
+    // pressure is changing quickly, reduce wait time
+    delayTime += map(static_cast<long>(diff.pressure * 100), 20, 50, -1000, -3000);
+  } else {
+    // everything seems to be smooth sailing, let's wait a bit longer
+    long temperatureDelayTime = map(static_cast<long>(diff.temperature * 100), 0, 25, 1000, 250);
+    long humidityDelayTime = map(static_cast<long>(diff.humidity), 0, 150, 1000, 250);
+    long pressureDelayTime = map(static_cast<long>(diff.pressure), 0, 20, 1000, 250);
+
+    delayTime += min(min(temperatureDelayTime, humidityDelayTime), pressureDelayTime);
+  }
+  delayTime = constrain(delayTime, 0, MAX_DELAY);
+
+  //Serial.printf("delay changes from %ld ms to %ld ms\n", prevDelayTime, delayTime);
+}
+
+/**
+ * Interrupt service routine attached to button A, enables the display in the next mainloop iteration.
+ */
+void handlePinA(void) {
+  requestDisplayEnable = true;
+}
+
+/**
+ * Wrapper for a uint64_t time with error handling.
+ */
+mico_utc_time_ms_t get_time() {
+  mico_utc_time_ms_t t;
+
+  OSStatus ret = mico_time_get_utc_time_ms(&t);
+  if (ret != kNoErr) {
+    Serial.print("mico_time_get_utc_time_ms() failed: ");
+    Serial.println(ret);
+    t = time(nullptr) * 1000L;
+  }
+
+  return t;
+}
+
+} // anonymous
+
+void setup() {
+  Serial.begin(115200);
+  Serial.println();
+
+  pinMode(USER_BUTTON_A, INPUT);
+  pinMode(USER_BUTTON_B, INPUT);
+
+  boardID = GetBoardID();
+  Screen.print(0, boardID);
+  Screen.print(1, "Press A to wake");
+  Screen.print(2, "display.");
+  Screen.print(3, "WiFi connecting.");
+
+  Serial.println("Connecting to WiFi, please wait...");
+  LedBuiltin = 1;
+  LedAzure = 1;
+  LedUser = 1;
+
+  while (WiFi.begin() != WL_CONNECTED) {
+    Serial.println("Failed to connect to WiFi. Hold B and press reset to configure WiFi.");
+    char wifiMessage[16 + 1];
+    for (int countdown = 10; countdown > 0; countdown--) {
+      snprintf(wifiMessage, sizeof(wifiMessage), "WiFi failed...%02d", countdown);
+      Screen.print(3, wifiMessage);
+      Serial.print("Retrying in ");
+      Serial.print(countdown);
+      Serial.print(" seconds...");
+      Serial.println();
+      delay(1000);
+    }
+    Screen.print(3, "Retrying WiFi");
+  }
+  Screen.print(3, "WiFi connected.");
+
+  LedBuiltin = 0;
+  LedWifi = 0;
+  LedAzure = 0;
+  LedUser = 0;
+
+  mico_utc_time_ms_t t = static_cast<mico_utc_time_ms_t>(time(nullptr)) * 1000L;
+  OSStatus ret = mico_time_set_utc_time_ms(&t);
+  if (ret != kNoErr) {
+    Serial.print("mico_time_set_utc_time_ms() failed: ");
+    Serial.println(ret);
+  }
+
+  displayWelcomeMessageUntil = get_time() + STARTUP_MESSAGE_TIME * 1000L;
+  displayEnabledUntil = displayWelcomeMessageUntil + SCREEN_ENABLE_TIME * 1000L;
+
+  i2c = new DevI2C(D14, D15);
+  hts221 = new HTS221Sensor(*i2c);
+  hts221->init(nullptr);
+  hts221->enable();
+
+  lps22hb = new LPS22HBSensor(*i2c);
+  lps22hb->init(nullptr);
+
+  attachInterrupt(USER_BUTTON_A, handlePinA, FALLING);
+}
+
+void loop() {
+  static long delayTime = INITIAL_DELAY;
+
+  mico_utc_time_ms_t time_ms = get_time();
+
+  measurement_t measurement = {0};
+
+  if (requestDisplayEnable) {
+    displayEnabledUntil = time_ms + SCREEN_ENABLE_TIME * 1000L;
+    requestDisplayEnable = false;
+  }
+
+  hts221->getTemperature(&measurement.temperature);
+  hts221->getHumidity(&measurement.humidity);
+  lps22hb->getPressure(&measurement.pressure);
+
+  char tempString[16];
+  char humidityString[16];
+  char pressureString[16];
+  snprintf(tempString, sizeof(tempString), "t1: %0.2f C", measurement.temperature);
+  snprintf(humidityString, sizeof(humidityString), "rH: %0.1f %%", measurement.humidity);
+  snprintf(pressureString, sizeof(pressureString), " P: %0.1f hPa", measurement.pressure);
+
+  if (time_ms <= displayWelcomeMessageUntil) {
+    // Welcome message already displayed, do nothing
+  } else if (time_ms <= displayEnabledUntil) {
+    if (!clearedWelcomeMessage) {
+      Screen.clean();
+      clearedWelcomeMessage = true;
+    }
+    screenCleared = false;
+    Screen.print(0, tempString);
+    Screen.print(1, humidityString);
+    Screen.print(2, pressureString);
+  } else {
+    // Display currently not enabled
+    if (!screenCleared) {
+      Screen.clean();
+      screenCleared = true;
+    }
+  }
+
+  union {
+    iso8601_time_t iso_time;
+    char buf[sizeof(iso8601_time_t) + 1];
+  } iso_time;
+  OSStatus ret = mico_time_convert_utc_ms_to_iso8601(time_ms, &iso_time.iso_time);
+  iso_time.buf[sizeof(iso8601_time_t)] = '\0';
+  if (ret != kNoErr) {
+    Serial.print("mico_time_convert_utc_ms_to_iso8601 failed: ");
+    Serial.println(ret);
+  } else {
+    Serial.println(iso_time.buf);
+  }
+
+  Serial.println(tempString);
+  Serial.println(humidityString);
+  Serial.println(pressureString);
+  Serial.println();
+
+  /*
+  adjustDelay(delayTime, lastMeasurement, values);
+  lastMeasurement = values;
+  */
+
+  delay(delayTime);
+}
