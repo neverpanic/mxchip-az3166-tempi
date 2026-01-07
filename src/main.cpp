@@ -11,36 +11,92 @@
 #include <sys/time.h>
 #include <time.h>
 
+/**
+ * Delay between measurements in microseconds after startup. The delay will automatically adjust based on the difference
+ * in measurement values to provide higher resolution where it is required, but save bandwidth and storage otherwise.
+ */
 static const long INITIAL_DELAY = 1000;
+
+/**
+ * Maximum delay between measurements in microseconds.
+ */
 static const long MAX_DELAY = 20000;
 
 /**
- * How long should we display the usage message on startup in s?
+ * How long should we display the usage message on startup in seconds?
  */
 static const long STARTUP_MESSAGE_TIME = 5;
 /**
- * How long should the display be enabled on button press in s?
+ * How long should the display be enabled on button press in seconds?
  */
 static const long SCREEN_ENABLE_TIME = 10;
 
+/**
+ * Board ID, "az-" followed by the MAC address without colons.
+ */
+static const char *boardID = nullptr;
+
+/**
+ * Whether to enable the display in the next iteration of the main loop; set by an interrupt handler, therefore declared
+ * volatile.
+ */
+static volatile bool requestDisplayEnable = false;
+
+/**
+ * Time after which the welcome message with usage instructions should be removed. Set during setup().
+ */
+static mico_utc_time_ms_t displayWelcomeMessageUntil = 0;
+
+/**
+ * Boolean indicating whether the welcome message has been cleared using Screen.clean() to ensure no remnants remain
+ * even if we don't write new content to some of the lines.
+ */
+static bool clearedWelcomeMessage = false;
+
+/**
+ * Boolean indicating whether the screen is currently blank, so we don't have to call Screen.clean() in every loop when
+ * it is already blank.
+ */
+static bool screenCleared = false;
+
+/**
+ * Time after which the screen will be cleared to reduce brightness. Set to the current time + SCREEN_ENABLE_TIME when
+ * button A is pressed.
+ */
+static mico_utc_time_ms_t displayEnabledUntil = 0;
+
+/**
+ * The result of one measurement.
+ */
 typedef struct measurement {
   float temperature;
   float humidity;
   float pressure;
 } measurement_t;
 
-static const char *boardID = nullptr;
-static volatile bool requestDisplayEnable = false;
-static mico_utc_time_ms_t displayWelcomeMessageUntil = 0;
-static bool clearedWelcomeMessage = false;
-static bool screenCleared = false;
-static mico_utc_time_ms_t displayEnabledUntil = 0;
+/**
+ * Data from the last measurement to calculate a diff with a current measurement in order to adjust the sleep time.
+ */
 static measurement_t lastMeasurement = {0};
 
+/**
+ * I2C bus object used by the HTS221 and LPS22HB sensors.
+ */
 static DevI2C *i2c = nullptr;
+
+/**
+ * HTS221 temperature & humidity sensor.
+ */
 static HTS221Sensor *hts221 = nullptr;
+
+/**
+ * LPS22HB barometric pressure and temperature sensor. We don't use the temperature part, because it consistently
+ * returns 2 degrees more then the HTS221, and I trust that one more.
+ */
 static LPS22HBSensor *lps22hb = nullptr;
 
+/* Control objects for the various LEDs on the board, used to turn them all on during startup, and the WiFi LED off
+ * after successful WiFi connection. */
 static DigitalOut LedBuiltin(LED_BUILTIN);
 static DigitalOut LedWifi(LED_WIFI);
 static DigitalOut LedAzure(LED_AZURE);
