@@ -215,7 +215,20 @@ void setup() {
     }
     Screen.print(3, "Retrying WiFi");
   }
-  Screen.print(3, "WiFi connected.");
+  {
+    char wifiLines[3][16 + 1];
+
+    snprintf(wifiLines[0], sizeof(*wifiLines), "SSID %s", WiFi.SSID());
+    snprintf(wifiLines[1], sizeof(*wifiLines), "RSSI %d dBm", WiFi.RSSI());
+    snprintf(wifiLines[2], sizeof(*wifiLines), "%s", WiFi.localIP().get_address());
+
+    Serial.println("WiFi connected:");
+    for (int idx = 0; idx < 3; idx++) {
+      Screen.print(idx + 1, wifiLines[idx]);
+      Serial.println(wifiLines[idx]);
+    }
+    Serial.println();
+  }
 
   LedBuiltin = 0;
   LedWifi = 0;
