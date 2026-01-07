@@ -245,15 +245,32 @@ void setup() {
 
 void loop() {
   static long delayTime = INITIAL_DELAY;
+  static mico_utc_time_ms_t nextRun = 0;
 
   mico_utc_time_ms_t time_ms = get_time();
-
-  measurement_t measurement = {0};
-
   if (requestDisplayEnable) {
     displayEnabledUntil = time_ms + SCREEN_ENABLE_TIME * 1000L;
     requestDisplayEnable = false;
+    nextRun = time_ms;
   }
+
+  if (!clearedWelcomeMessage && time_ms > displayWelcomeMessageUntil) {
+    Screen.clean();
+    clearedWelcomeMessage = true;
+    screenCleared = true;
+  }
+
+  if (!screenCleared && time_ms > displayEnabledUntil) {
+    Screen.clean();
+    screenCleared = true;
+  }
+
+  if (nextRun > time_ms) {
+    delay(200);
+    return;
+  }
+
+  measurement_t measurement = {0};
 
   hts221->getTemperature(&measurement.temperature);
   hts221->getHumidity(&measurement.humidity);
@@ -266,23 +283,11 @@ void loop() {
   snprintf(humidityString, sizeof(humidityString), "rH: %0.1f %%", measurement.humidity);
   snprintf(pressureString, sizeof(pressureString), " P: %0.1f hPa", measurement.pressure);
 
-  if (time_ms <= displayWelcomeMessageUntil) {
-    // Welcome message already displayed, do nothing
-  } else if (time_ms <= displayEnabledUntil) {
-    if (!clearedWelcomeMessage) {
-      Screen.clean();
-      clearedWelcomeMessage = true;
-    }
+  if (clearedWelcomeMessage && time_ms <= displayEnabledUntil) {
     screenCleared = false;
     Screen.print(0, tempString);
     Screen.print(1, humidityString);
     Screen.print(2, pressureString);
-  } else {
-    // Display currently not enabled
-    if (!screenCleared) {
-      Screen.clean();
-      screenCleared = true;
-    }
   }
 
   union {
@@ -298,15 +303,17 @@ void loop() {
     Serial.println(iso_time.buf);
   }
 
+  adjustDelay(delayTime, lastMeasurement, measurement);
+  lastMeasurement = measurement;
+
   Serial.println(tempString);
   Serial.println(humidityString);
   Serial.println(pressureString);
+  Serial.print("Next measurement in ");
+  Serial.print(delayTime);
+  Serial.println(" ms");
   Serial.println();
 
-  /*
-  adjustDelay(delayTime, lastMeasurement, values);
-  lastMeasurement = values;
-  */
-
-  delay(delayTime);
+  nextRun = time_ms + delayTime;
+  delay(200);
 }
