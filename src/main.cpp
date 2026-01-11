@@ -37,6 +37,11 @@ static const long SCREEN_ENABLE_TIME = 10;
 static const char *boardID = nullptr;
 
 /**
+ * BOard ID, "az-" followed by the MAC address without colons, as String object.
+ */
+static String boardIDString;
+
+/**
  * Whether to enable the display in the next iteration of the main loop; set by an interrupt handler, therefore declared
  * volatile.
  */
@@ -191,6 +196,7 @@ void setup() {
   pinMode(USER_BUTTON_B, INPUT);
 
   boardID = GetBoardID();
+  boardIDString = String(boardID);
   Screen.print(0, boardID);
   Screen.print(1, "Press A to wake");
   Screen.print(2, "display.");
