@@ -319,19 +319,26 @@ void loop() {
     Serial.print("mico_time_convert_utc_ms_to_iso8601 failed: ");
     Serial.println(ret);
   } else {
-    Serial.println(iso_time.buf);
+    /* The sub-second conversion of this function is bogus and does not produce correct results, let's re-do it. */
+    uint16_t microseconds = static_cast<uint16_t>(time_ms % 1000);
+    iso_time.iso_time.sub_second[0] = '0' + (microseconds / 100);
+    iso_time.iso_time.sub_second[1] = '0' + ((microseconds % 100) / 10);
+    iso_time.iso_time.sub_second[2] = '0' + (microseconds % 10);
+    iso_time.iso_time.sub_second[3] = '0';
+    iso_time.iso_time.sub_second[4] = '0';
+    iso_time.iso_time.sub_second[5] = '0';
+    Serial.print(iso_time.buf);
+    Serial.print(" ");
   }
 
   adjustDelay(delayTime, lastMeasurement, measurement);
   lastMeasurement = measurement;
 
-  Serial.println(tempString);
-  Serial.println(humidityString);
-  Serial.println(pressureString);
-  Serial.print("Next measurement in ");
-  Serial.print(delayTime);
-  Serial.println(" ms");
-  Serial.println();
+  Serial.printf("%-16s %-16s %-16s next: %d ms\n",
+                tempString,
+                humidityString,
+                pressureString,
+                delayTime);
 
   nextRun = time_ms + delayTime;
   delay(200);
