@@ -76,6 +76,7 @@ static mico_utc_time_ms_t displayEnabledUntil = 0;
 typedef struct measurement {
   float temperature;
   float humidity;
+  float dewpoint;
   float pressure;
 } measurement_t;
 
@@ -135,6 +136,7 @@ void adjustDelay(long& delayTime, const measurement_t& last, const measurement_t
   measurement_t diff = {
     .temperature = fabs(last.temperature - current.temperature),
     .humidity = fabs(last.humidity - current.humidity),
+    .dewpoint = fabs(last.dewpoint - current.dewpoint),
     .pressure = fabs(last.pressure - current.pressure)
   };
 
@@ -294,19 +296,33 @@ void loop() {
   hts221->getTemperature(&measurement.temperature);
   hts221->getHumidity(&measurement.humidity);
   lps22hb->getPressure(&measurement.pressure);
+  measurement.dewpoint = (
+    243.04 * (
+      log(measurement.humidity / 100.0) + (
+        (17.625 * measurement.temperature) / (243.04 + measurement.temperature)
+      )
+    ) / (
+      17.625 - log(measurement.humidity / 100.0) - (
+        (17.625 * measurement.temperature) / (243.04 + measurement.temperature)
+      )
+    )
+  );
 
   char tempString[16];
   char humidityString[16];
+  char dewpointString[16];
   char pressureString[16];
-  snprintf(tempString, sizeof(tempString), "t1: %0.2f C", measurement.temperature);
+  snprintf(tempString, sizeof(tempString), " T: %0.2f C", measurement.temperature);
   snprintf(humidityString, sizeof(humidityString), "rH: %0.1f %%", measurement.humidity);
+  snprintf(dewpointString, sizeof(dewpointString), "Td: %0.2f C", measurement.dewpoint);
   snprintf(pressureString, sizeof(pressureString), " P: %0.1f hPa", measurement.pressure);
 
   if (clearedWelcomeMessage && time_ms <= displayEnabledUntil) {
     screenCleared = false;
     Screen.print(0, tempString);
     Screen.print(1, humidityString);
-    Screen.print(2, pressureString);
+    Screen.print(2, dewpointString);
+    Screen.print(3, pressureString);
   }
 
   union {
@@ -334,9 +350,10 @@ void loop() {
   adjustDelay(delayTime, lastMeasurement, measurement);
   lastMeasurement = measurement;
 
-  Serial.printf("%-16s %-16s %-16s next: %d ms\n",
+  Serial.printf("%-16s %-16s %-16s %-16s next: %d ms\n",
                 tempString,
                 humidityString,
+                dewpointString,
                 pressureString,
                 delayTime);
 
