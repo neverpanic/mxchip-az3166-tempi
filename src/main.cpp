@@ -1,4 +1,7 @@
 // vim: ts=2:sts=2:sw=2:et:tw=120
+#include <InfluxClient.h>
+#include <InfluxRecord.h>
+
 #include <Arduino.h>
 
 #include <AZ3166WiFi.h>
@@ -10,6 +13,8 @@
 #include <mico_system.h>
 #include <sys/time.h>
 #include <time.h>
+
+#include "influx-configuration.h"
 
 /**
  * Delay between measurements in microseconds after startup. The delay will automatically adjust based on the difference
@@ -107,6 +112,11 @@ static DigitalOut LedBuiltin(LED_BUILTIN);
 static DigitalOut LedWifi(LED_WIFI);
 static DigitalOut LedAzure(LED_AZURE);
 static DigitalOut LedUser(LED_USER);
+
+/**
+ * InfluxDB client object to cache measurements and handle submission.
+ */
+static InfluxClient *client = nullptr;
 
 namespace {
 
@@ -262,6 +272,11 @@ void setup() {
   lps22hb->init(nullptr);
 
   attachInterrupt(USER_BUTTON_A, handlePinA, FALLING);
+
+  client = new InfluxClient(INFLUX_SERVER, INFLUX_DB, INFLUX_USER, INFLUX_PASSWORD, INFLUX_CA);
+  if (!client->checkConnection()) {
+    Serial.println("Connection to InfluxDB server failed");
+  }
 }
 
 void loop() {
@@ -307,6 +322,16 @@ void loop() {
       )
     )
   );
+
+  InfluxRecord record(INFLUX_MEASUREMENT);
+  record.addTag("sensor", boardIDString);
+  record.setTime(time_ms);
+  record.addField("temperature", measurement.temperature);
+  record.addField("humidity", measurement.humidity, 1);
+  record.addField("dewpoint", measurement.dewpoint);
+  record.addField("pressure", measurement.pressure, 1);
+  client->addRecord(std::move(record));
+  client->flush();
 
   char tempString[16];
   char humidityString[16];
