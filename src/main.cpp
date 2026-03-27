@@ -323,7 +323,32 @@ void loop() {
     record.addField("dewpoint", measurement.dewpoint);
     record.addField("pressure", measurement.pressure, 1);
     client->addRecord(std::move(record));
-    client->flush();
+    influx_error_t err = client->flush();
+    switch (err.nsapi) {
+        case NSAPI_ERROR_NO_CONNECTION:
+        case NSAPI_ERROR_NO_SOCKET:
+        case NSAPI_ERROR_NO_ADDRESS:
+        case NSAPI_ERROR_NO_SSID:
+        case NSAPI_ERROR_DNS_FAILURE:
+        case NSAPI_ERROR_DHCP_FAILURE:
+        case NSAPI_ERROR_AUTH_FAILURE:
+            /* Some kind of failure with the network, let's attempt to reconnect rather than fail. */
+            while (WiFi.begin() != WL_CONNECTED) {
+                char wifiMessage[16 + 1];
+                for (int countdown = 10; countdown > 0; countdown--) {
+                    snprintf(wifiMessage, sizeof(wifiMessage), "WiFi failed...%02d", countdown);
+                    Screen.print(3, wifiMessage);
+                    Serial.print("Retrying in ");
+                    Serial.print(countdown);
+                    Serial.print(" seconds...");
+                    Serial.println();
+                    delay(1000);
+                }
+                Screen.print(3, "Retrying WiFi");
+            }
+            // Return to trigger re-try
+            return;
+    }
 
     char tempString[16];
     char humidityString[16];

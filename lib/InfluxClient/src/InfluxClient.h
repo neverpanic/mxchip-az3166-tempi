@@ -9,6 +9,11 @@
 
 #include "InfluxRecord.h"
 
+typedef struct {
+    nsapi_error_t nsapi;
+    int http;
+} influx_error_t;
+
 class InfluxClient {
     public:
         /**
@@ -38,8 +43,16 @@ class InfluxClient {
          * interval.
          *
          * Also flush the buffer immediately if force is specified as true.
+         *
+         * Returns an influx_error_t struct. If no attempt to submit data was
+         * made, the nsapi member will be NSAPI_ERROR_OK, and the http member
+         * will be -1. If an attempt to submit was success, the nsapi member
+         * will again be NSAPI_ERROR_OK, and the http member will contain the
+         * successfull HTTP response code, i.e., a number >= 200 and < 300. On
+         * error, the nsapi member indicates the problem, or it is
+         * NSAPI_ERROR_OK and the http response code indicated an error.
          */
-        bool flush(bool force = false);
+        influx_error_t flush(bool force = false);
 
     private:
         const String &_serverUrl;

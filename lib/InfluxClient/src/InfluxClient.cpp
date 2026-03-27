@@ -72,15 +72,20 @@ bool InfluxClient::addRecord(InfluxRecord record) {
     }
 }
 
-bool InfluxClient::flush(bool force) {
+influx_error_t InfluxClient::flush(bool force) {
+    influx_error_t err = {
+        .nsapi = NSAPI_ERROR_OK,
+        .http = -1,
+    };
+
     if (_buffer.size() <= 0) {
-        return true;
+        return err;
     }
 
     if (!force && _buffer.size() < InfluxClient::BUFFER_SIZE
         && static_cast<time_t>(_earliest_record_time / 1000L) + MAX_INTERVAL >= time(nullptr)) {
         /* skipping submission, it isn't required yet */
-        return true;
+        return err;
     }
 
     std::vector<String> data;
@@ -125,22 +130,29 @@ bool InfluxClient::flush(bool force) {
     HTTPClient client(_ssl_ca.c_str(), HTTP_POST, url.c_str());
     client.set_header("Content-Type", "text/plain");
     auto response = client.send(body.get(), body_size);
-
-    if (response->status_code >= 200 && response->status_code < 300) {
-        _buffer.clear();
-        _earliest_record_time = 0;
-        Serial.printf("Flush successful: %d %s\n\n", response->status_code, response->status_message);
-        return true;
+    err.nsapi = client.get_error();
+    if (!response) {
+        Serial.printf("Flush failed, client.send() returned nullptr\n");
+        return err;
     }
 
-    if (response->status_code >= 400 && response->status_code < 500) {
+    err.http = response->status_code;
+
+    if (err.http >= 200 && err.http < 300) {
+        _buffer.clear();
+        _earliest_record_time = 0;
+        Serial.printf("Flush successful: %d %s\n\n", err.http, response->status_message);
+        return err;
+    }
+
+    if (err.http >= 400 && err.http < 500) {
         // There was a problem with our request, let's clear the current data
         // so we don't repeat the same request.
         _buffer.clear();
         _earliest_record_time = 0;
     }
 
-    Serial.printf("Flush failed: %d %s\n", response->status_code, response->status_message);
+    Serial.printf("Flush failed: %d %s\n", err.http, response->status_message);
 
     for (int written = 0; written < response->body_length;) {
         int available = Serial.availableForWrite();
@@ -156,5 +168,5 @@ bool InfluxClient::flush(bool force) {
     }
     Serial.println();
 
-    return false;
+    return err;
 }
