@@ -198,7 +198,7 @@ namespace {
 } // namespace
 
 void setup() {
-    Serial.begin(115'200);
+    Serial.begin(115200);
     Serial.println();
 
     pinMode(USER_BUTTON_A, INPUT);
