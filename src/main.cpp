@@ -17,6 +17,11 @@
 #include "influx-configuration.h"
 
 /**
+ * Time in milliseconds until the watchdog triggers, i.e., the maximum time a single iteration of loop() may take.
+ */
+static const float WATCHDOG_TIMEOUT = 90000.0f;
+
+/**
  * Delay between measurements in microseconds after startup. The delay will automatically adjust based on the difference
  * in measurement values to provide higher resolution where it is required, but save bandwidth and storage otherwise.
  */
@@ -35,6 +40,11 @@ static const long STARTUP_MESSAGE_TIME = 5;
  * How long should the display be enabled on button press in seconds?
  */
 static const long SCREEN_ENABLE_TIME = 10;
+
+/**
+ * Watchdog object, configured at the end of setup()
+ */
+static Watchdog watchdog;
 
 /**
  * Board ID, "az-" followed by the MAC address without colons.
@@ -274,11 +284,15 @@ void setup() {
     if (!client->checkConnection()) {
         Serial.println("Connection to InfluxDB server failed");
     }
+
+    watchdog.configure(WATCHDOG_TIMEOUT);
 }
 
 void loop() {
     static long delayTime = INITIAL_DELAY;
     static mico_utc_time_ms_t nextRun = 0;
+
+    watchdog.resetTimer();
 
     mico_utc_time_ms_t time_ms = get_time();
     if (requestDisplayEnable) {
