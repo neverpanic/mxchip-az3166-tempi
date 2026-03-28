@@ -163,11 +163,11 @@ InsertBraces: true
 InsertNewlineAtEOF: true
 InsertTrailingCommas: Wrapped
 IntegerLiteralSeparator:
-  Binary: 4
-  BinaryMinDigits: 8
-  Decimal: 3
-  DecimalMinDigits: 6
-  Hex: 0
+  Binary: -1
+  BinaryMinDigits: 0
+  Decimal: -1
+  DecimalMinDigits: 0
+  Hex: -1
   HexMinDigits: 0
 JavaScriptQuotes: Leave
 JavaScriptWrapImports: true
